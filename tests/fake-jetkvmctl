@@ -1,0 +1,18 @@
+#!/bin/bash
+# Stand-in for jetkvmctl: keeps power and media state in $FAKE_DIR and logs every call.
+d="${FAKE_DIR:?}"; echo "$*" >> "$d/calls.log"
+while [ "${1#-}" != "$1" ]; do shift 2; done   # skip "-flag value" pairs
+case "$1 ${2:-}" in
+  "status ")       cat "$d/power" ;;
+  "power on")      echo On > "$d/power" ;;
+  "power off")     echo Off > "$d/power" ;;
+  "power cycle")   echo On > "$d/power" ;;
+  "media state")   if [ -s "$d/mounted" ]; then printf '{"source":"Storage","mode":"CDROM","filename":"%s"}\n' "$(cat "$d/mounted")"; else echo null; fi ;;
+  "media list")    cat "$d/files" ;;
+  "media unmount") : > "$d/mounted" ;;
+  "media mount-file") echo "$3" > "$d/mounted" ;;
+  "media mount-url")  echo "$3" > "$d/mounted" ;;
+  "media delete")  echo '{"files":[]}' > "$d/files" ;;
+  keys*)           : ;;
+  *) echo "fake-jetkvmctl: unexpected: $*" >&2; exit 1 ;;
+esac

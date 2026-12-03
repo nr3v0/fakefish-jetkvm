@@ -1,0 +1,241 @@
+// jetkvmctl drives one JetKVM for the FakeFish scripts. It replaces the Rust
+// jetkvm_client binary: one static executable, no GStreamer, and the password
+// comes from the environment, never from the command line.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"fakefish-jetkvm/internal/jetkvm"
+)
+
+const usage = `usage: jetkvmctl [flags] <command>
+
+  status                      print On or Off (DC output, read from /metrics; no session)
+  watts                       print the DC module's power draw
+  power on|off|cycle          switch the DC output and wait until the device reports it
+  media state                 print the virtual media state as JSON
+  media list                  print the files in the device's image storage as JSON
+  media mount-url <url>       mount an ISO straight from an HTTP(S) URL as a CD-ROM
+  media mount-file <name>     mount an ISO from the device's image storage as a CD-ROM
+  media unmount               detach the virtual media
+  media delete <name>         delete a file from the device's image storage
+  keys <token>...             send keys in one session: Delete F11 Up Enter Ctrl+Alt+Delete
+                              Downx3 0x63 wait:1500
+  rpc <method> [json-params]  call any JSON-RPC method and print the result
+
+Host comes from -host, JETKVM_HOST or BMC_ENDPOINT. Password comes from
+JETKVM_PASSWORD or BMC_PASSWORD. Every command except status and watts takes
+over the JetKVM's single session and signs out a browser that is logged in.
+`
+
+func env(names ...string) string {
+	for _, n := range names {
+		if v := os.Getenv(n); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func envMs(name string, def int) time.Duration {
+	if n, err := strconv.Atoi(os.Getenv(name)); err == nil && n >= 0 {
+		return time.Duration(n) * time.Millisecond
+	}
+	return time.Duration(def) * time.Millisecond
+}
+
+func main() {
+	host := flag.String("host", env("JETKVM_HOST", "BMC_ENDPOINT"), "JetKVM address")
+	timeout := flag.Duration("timeout", 50*time.Second, "overall time limit")
+	cycleOff := flag.Duration("off-time", 5*time.Second, "how long 'power cycle' keeps the output off")
+	verify := flag.Bool("verify-tls", false, "verify the device certificate when the host is https://")
+	flag.Usage = func() { fmt.Fprint(os.Stderr, usage); flag.PrintDefaults() }
+	flag.Parse()
+	args := flag.Args()
+	if len(args) == 0 {
+		flag.Usage()
+		os.Exit(2)
+	}
+	c, err := jetkvm.New(*host, env("JETKVM_PASSWORD", "BMC_PASSWORD"), *verify)
+	if err != nil {
+		fail(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
+	defer cancel()
+	if err := run(ctx, c, args, *cycleOff); err != nil {
+		fail(err)
+	}
+}
+
+func fail(err error) {
+	fmt.Fprintln(os.Stderr, "jetkvmctl:", err)
+	if errors.Is(err, jetkvm.ErrAuth) {
+		os.Exit(3)
+	}
+	os.Exit(1)
+}
+
+func need(args []string, n int) error {
+	if len(args) < n {
+		return errors.New("missing argument; run jetkvmctl -h")
+	}
+	return nil
+}
+
+func run(ctx context.Context, c *jetkvm.Client, args []string, cycleOff time.Duration) error {
+	switch args[0] {
+	case "status":
+		on, err := c.DCOn(ctx)
+		if err != nil {
+			return err
+		}
+		if on {
+			fmt.Println("On")
+		} else {
+			fmt.Println("Off")
+		}
+		return nil
+	case "watts":
+		m, err := c.Metrics(ctx)
+		if err != nil {
+			return err
+		}
+		w, ok := m["jetkvm_dc_power_watts"]
+		if !ok {
+			return jetkvm.ErrNoDC
+		}
+		fmt.Printf("%.1f\n", w)
+		return nil
+	case "power":
+		if err := need(args, 2); err != nil {
+			return err
+		}
+		return power(ctx, c, args[1], cycleOff)
+	case "media":
+		if err := need(args, 2); err != nil {
+			return err
+		}
+		return media(ctx, c, args[1:])
+	case "keys":
+		steps, err := jetkvm.ParseSequence(args[1:])
+		if err != nil {
+			return err
+		}
+		if len(steps) == 0 {
+			return errors.New("no keys given")
+		}
+		hold, gap := envMs("JETKVM_KEY_HOLD_MS", 50), envMs("JETKVM_KEY_GAP_MS", 100)
+		return c.Session(ctx, func(call jetkvm.RPC) error { return jetkvm.SendKeys(call, steps, hold, gap) })
+	case "rpc":
+		if err := need(args, 2); err != nil {
+			return err
+		}
+		params := map[string]any{}
+		if len(args) > 2 {
+			if err := json.Unmarshal([]byte(args[2]), &params); err != nil {
+				return fmt.Errorf("params must be a JSON object: %w", err)
+			}
+		}
+		return call1(ctx, c, args[1], params, true)
+	}
+	return fmt.Errorf("unknown command %q; run jetkvmctl -h", args[0])
+}
+
+func call1(ctx context.Context, c *jetkvm.Client, method string, params map[string]any, print bool) error {
+	return c.Session(ctx, func(call jetkvm.RPC) error {
+		res, err := call(method, params)
+		if err == nil && print {
+			if len(res) == 0 {
+				res = []byte("null")
+			}
+			fmt.Println(string(res))
+		}
+		return err
+	})
+}
+
+func power(ctx context.Context, c *jetkvm.Client, action string, cycleOff time.Duration) error {
+	set := func(call jetkvm.RPC, on bool) error {
+		_, err := call("setDCPowerState", map[string]any{"enabled": on})
+		return err
+	}
+	var want bool
+	switch action {
+	case "on", "off":
+		want = action == "on"
+		// Already there: do not take over the session for nothing.
+		if on, err := c.DCOn(ctx); err == nil && on == want {
+			return nil
+		}
+		if err := c.Session(ctx, func(call jetkvm.RPC) error { return set(call, want) }); err != nil {
+			return err
+		}
+	case "cycle":
+		want = true
+		err := c.Session(ctx, func(call jetkvm.RPC) error {
+			if err := set(call, false); err != nil {
+				return err
+			}
+			time.Sleep(cycleOff)
+			var err error
+			for attempt := 0; attempt < 3; attempt++ {
+				if err = set(call, true); err == nil {
+					return nil
+				}
+				time.Sleep(time.Second)
+			}
+			return fmt.Errorf("DC output was switched OFF but could not be switched back on: %w", err)
+		})
+		if err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("power: want on, off or cycle, got %q", action)
+	}
+	return c.WaitDC(ctx, want, 15*time.Second)
+}
+
+// mediaMode is CDROM or Disk. The old scripts passed "ro", which the device
+// does not know and treated as Disk; set JETKVM_MEDIA_MODE=Disk to get that back.
+func mediaMode() string {
+	if m := os.Getenv("JETKVM_MEDIA_MODE"); m != "" {
+		return m
+	}
+	return "CDROM"
+}
+
+func media(ctx context.Context, c *jetkvm.Client, args []string) error {
+	switch args[0] {
+	case "state":
+		return call1(ctx, c, "getVirtualMediaState", nil, true)
+	case "list":
+		return call1(ctx, c, "listStorageFiles", nil, true)
+	case "unmount":
+		return call1(ctx, c, "unmountImage", nil, false)
+	case "mount-url", "mount-file", "delete":
+		if err := need(args, 2); err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("media: unknown subcommand %q", args[0])
+	}
+	switch args[0] {
+	case "mount-url":
+		if !strings.HasPrefix(args[1], "http://") && !strings.HasPrefix(args[1], "https://") {
+			return errors.New("media mount-url: the URL must start with http:// or https://")
+		}
+		return call1(ctx, c, "mountWithHTTP", map[string]any{"url": args[1], "mode": mediaMode()}, false)
+	case "mount-file":
+		return call1(ctx, c, "mountWithStorage", map[string]any{"filename": args[1], "mode": mediaMode()}, false)
+	}
+	return call1(ctx, c, "deleteStorageFile", map[string]any{"filename": args[1]}, false)
+}

@@ -1,0 +1,57 @@
+#!/bin/bash
+# Make the ISO at $1 the JetKVM's virtual CD and return once it is attached.
+# Does not change the machine's power state.
+#
+# MEDIA_MODE=storage (default): the JetKVM downloads the ISO into its own image storage over
+#   SSH (needs developer mode and an authorised key on the JetKVM), then mounts the file.
+# MEDIA_MODE=http: the JetKVM mounts the URL directly. No SSH key needed. Not yet tried here.
+. "$(dirname "$0")/common.sh"
+
+url="${1:?usage: mountcd.sh <iso-url>}"
+case "$url" in
+  http://*|https://*) ;;
+  *) log_error "image URL must be http:// or https://"; exit 1 ;;
+esac
+case "$url" in *"'"*|*" "*) log_error "image URL contains a quote or a space"; exit 1 ;; esac
+
+# One media change at a time per JetKVM; a second request waits instead of failing.
+ff_lock "media-$BMC_ENDPOINT" || exit 1
+
+if [ "${MEDIA_MODE:-storage}" = http ]; then
+  jetkvm media unmount 2>/dev/null
+  jetkvm media mount-url "$url" || exit 1
+  log_info "mounted $url over HTTP"
+  exit 0
+fi
+
+# File name on the device: the last path element, without the query string.
+name="${url%%\?*}"; name="${name%%#*}"; name="$(basename "$name" | tr -c 'A-Za-z0-9._\n-' '_')"
+[ -n "$name" ] || { log_error "cannot work out a file name from $url"; exit 1; }
+
+# A rebuilt ISO often keeps its name, so compare sizes as well as names.
+want_size=$(curl -sILk --max-time 20 "$url" | tr -d '\r' | awk 'tolower($1)=="content-length:"{v=$2} END{print v}')
+have_size=$(jetkvm media list | jq -r --arg n "$name" '.files[]? | select(.filename == $n) | .size') || exit 1
+mounted=$(jetkvm media state | jq -r '.filename // empty') || exit 1
+
+if [ -n "$have_size" ] && { [ -z "$want_size" ] || [ "$want_size" = "$have_size" ]; }; then
+  if [ "$mounted" = "$name" ]; then
+    log_info "$name is already mounted"
+    exit 0
+  fi
+  log_info "$name is already on the JetKVM ($have_size bytes)"
+else
+  key="${JETKVM_SSH_KEY:-/opt/fakefish/.ssh/id_rsa_jetkvm}"
+  [ -r "$key" ] || { log_error "no SSH key at $key: provide the fakefish_ssh_key secret, or set MEDIA_MODE=http"; exit 1; }
+  jetkvm media unmount 2>/dev/null
+  [ -n "$have_size" ] && jetkvm media delete "$name" 2>/dev/null
+  log_info "downloading $url to the JetKVM as $name"
+  dir=/userdata/jetkvm/images
+  ssh -i "$key" -o BatchMode=yes -o ConnectTimeout=10 \
+      -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$FAKEFISH_STATE_DIR/known_hosts" \
+      "root@$BMC_ENDPOINT" "wget -q -O '$dir/$name.part' '$url' && mv '$dir/$name.part' '$dir/$name'" \
+    || { log_error "download onto the JetKVM failed"; exit 1; }
+fi
+
+[ -n "$mounted" ] && jetkvm media unmount 2>/dev/null
+jetkvm media mount-file "$name" || exit 1
+log_info "mounted $name"
