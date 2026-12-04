@@ -82,12 +82,13 @@ removed: the shared core, `POWER_BACKEND=pdu` and `jetkvmctl keys Ctrl+Alt+Delet
 
 ### UniFi PDU outlet (`POWER_BACKEND=pdu`)
 
-`lib/unifi-pdu status|watts|on|off|cycle|list` is the single helper every provider uses.
+`unifi-pdu status|watts|on|off|cycle|list` (`/opt/fakefish/bin/unifi-pdu` in the images) is the single helper every
+provider uses. It is a small Go program in the shared core.
 
 | Variable | Meaning |
 |---|---|
 | `UNIFI_URL` | Controller, e.g. `https://unifi.example.lan` |
-| `UNIFI_API_KEY` | Preferred. Falls back to `UNIFI_USERNAME` / `UNIFI_PASSWORD` (local user) when empty |
+| `UNIFI_API_KEY` | A UniFi Network API key, supplied at run time (never built into the image). Or `UNIFI_API_KEY_FILE`, or a secret mounted at `/run/secrets/unifi_api_key` |
 | `UNIFI_SITE` | Default `default` |
 | `PDU` | The PDU's MAC, controller name or IP |
 | `PDU_OUTLET` | Outlet index |

@@ -12,7 +12,7 @@ JETKVMCTL="${JETKVMCTL:-/opt/fakefish/bin/jetkvmctl}"
 jetkvm() { "$JETKVMCTL" "$@"; }
 
 # POWER_BACKEND: dc   the JetKVM DC power module (default; a hard cut, there is no graceful path)
-#                pdu  a UniFi PDU outlet (see lib/unifi-pdu for the variables)
+#                pdu  a UniFi PDU outlet (unifi-pdu in the core; variables in the README)
 #                none no power control; PowerState comes from STATUS_PROBE
 POWER_BACKEND="${POWER_BACKEND:-dc}"
 
