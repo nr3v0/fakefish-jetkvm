@@ -53,6 +53,14 @@ func envMs(name string, def int) time.Duration {
 	return time.Duration(def) * time.Millisecond
 }
 
+// powerAttempts is how many times "power on|off" sends the request before giving up.
+func powerAttempts() int {
+	if n, err := strconv.Atoi(os.Getenv("JETKVM_POWER_ATTEMPTS")); err == nil && n > 0 {
+		return n
+	}
+	return 3
+}
+
 func main() {
 	host := flag.String("host", env("JETKVM_HOST", "BMC_ENDPOINT"), "JetKVM address")
 	timeout := flag.Duration("timeout", 50*time.Second, "overall time limit")
@@ -68,6 +76,16 @@ func main() {
 	c, err := jetkvm.New(*host, env("JETKVM_PASSWORD", "BMC_PASSWORD"), *verify)
 	if err != nil {
 		fail(err)
+	}
+	// "power on|off" may send the request several times, each followed by a wait for the output
+	// to change. The default limit would cut the last attempt short, so make room for all of
+	// them (plus the time a session takes to set up) unless -timeout was given.
+	explicit := false
+	flag.Visit(func(f *flag.Flag) { explicit = explicit || f.Name == "timeout" })
+	if !explicit && len(args) > 1 && args[0] == "power" && (args[1] == "on" || args[1] == "off") {
+		if need := time.Duration(powerAttempts()) * (envMs("JETKVM_POWER_WAIT_MS", 15000) + 15*time.Second); need > *timeout {
+			*timeout = need
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
@@ -168,6 +186,7 @@ func power(ctx context.Context, c *jetkvm.Client, action string, cycleOff time.D
 		_, err := call("setDCPowerState", map[string]any{"enabled": on})
 		return err
 	}
+	powerWait := envMs("JETKVM_POWER_WAIT_MS", 15000)
 	var want bool
 	switch action {
 	case "on", "off":
@@ -176,9 +195,25 @@ func power(ctx context.Context, c *jetkvm.Client, action string, cycleOff time.D
 		if on, err := c.DCOn(ctx); err == nil && on == want {
 			return nil
 		}
-		if err := c.Session(ctx, func(call jetkvm.RPC) error { return set(call, want) }); err != nil {
-			return err
+		// The DC module sometimes ignores a switch request, mostly right after the machine has
+		// booted: the RPC succeeds and the output never changes. Send it again instead of failing.
+		// A rejected password is never sent twice, and nothing is retried once time has run out.
+		attempts := powerAttempts()
+		var err error
+		for i := 1; i <= attempts; i++ {
+			if err = c.Session(ctx, func(call jetkvm.RPC) error { return set(call, want) }); err == nil {
+				if err = c.WaitDC(ctx, want, powerWait); err == nil {
+					return nil
+				}
+			}
+			if errors.Is(err, jetkvm.ErrAuth) || ctx.Err() != nil {
+				return err
+			}
+			if i < attempts {
+				fmt.Fprintf(os.Stderr, "jetkvmctl: power %s, attempt %d of %d: %v; sending it again\n", action, i, attempts, err)
+			}
 		}
+		return err
 	case "cycle":
 		want = true
 		err := c.Session(ctx, func(call jetkvm.RPC) error {
@@ -201,7 +236,7 @@ func power(ctx context.Context, c *jetkvm.Client, action string, cycleOff time.D
 	default:
 		return fmt.Errorf("power: want on, off or cycle, got %q", action)
 	}
-	return c.WaitDC(ctx, want, 15*time.Second)
+	return c.WaitDC(ctx, want, powerWait)
 }
 
 // mediaMode is CDROM or Disk. The old scripts passed "ro", which the device

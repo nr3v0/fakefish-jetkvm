@@ -28,12 +28,25 @@ fi
 name="${url%%\?*}"; name="${name%%#*}"; name="$(basename "$name" | tr -c 'A-Za-z0-9._\n-' '_')"
 [ -n "$name" ] || { log_error "cannot work out a file name from $url"; exit 1; }
 
-# A rebuilt ISO often keeps its name, so compare sizes as well as names.
-want_size=$(curl -sILk --max-time 20 "$url" | tr -d '\r' | awk 'tolower($1)=="content-length:"{v=$2} END{print v}')
+# A rebuilt ISO usually keeps its name and often its exact size, so name and size are not enough.
+# The server's ETag (or Last-Modified) is recorded when the file is downloaded; the copy on the
+# JetKVM is reused only while the server still reports the same one. With no record (first use,
+# container restarted) the file is downloaded again. A server that sends neither header gets the
+# old name-and-size comparison. MEDIA_ALWAYS_DOWNLOAD=1 downloads every time.
+head=$(curl -sILk --max-time 20 "$url" | tr -d '\r')
+want_size=$(echo "$head" | awk 'tolower($1)=="content-length:"{v=$2} END{print v}')
+want_tag=$(echo "$head" | awk 'tolower($1)=="etag:"{e=$0} tolower($1)=="last-modified:"{m=$0} END{print (e != "" ? e : m)}')
+stamp="$FAKEFISH_STATE_DIR/media-$(echo "$BMC_ENDPOINT" | tr -c 'A-Za-z0-9._\n-' '_')-$name.tag"
 have_size=$(jetkvm media list | jq -r --arg n "$name" '.files[]? | select(.filename == $n) | .size') || exit 1
 mounted=$(jetkvm media state | jq -r '.filename // empty') || exit 1
 
+same=no
 if [ -n "$have_size" ] && { [ -z "$want_size" ] || [ "$want_size" = "$have_size" ]; }; then
+  if [ -z "$want_tag" ] || [ "$(cat "$stamp" 2>/dev/null)" = "$want_tag" ]; then same=yes; fi
+fi
+[ "${MEDIA_ALWAYS_DOWNLOAD:-0}" = 1 ] && same=no
+
+if [ "$same" = yes ]; then
   if [ "$mounted" = "$name" ]; then
     log_info "$name is already mounted"
     exit 0
@@ -42,14 +55,16 @@ if [ -n "$have_size" ] && { [ -z "$want_size" ] || [ "$want_size" = "$have_size"
 else
   key="${JETKVM_SSH_KEY:-/opt/fakefish/.ssh/id_rsa_jetkvm}"
   [ -r "$key" ] || { log_error "no SSH key at $key: provide the fakefish_ssh_key secret, or set MEDIA_MODE=http"; exit 1; }
-  jetkvm media unmount 2>/dev/null
+  jetkvm media unmount 2>/dev/null; mounted=""
   [ -n "$have_size" ] && jetkvm media delete "$name" 2>/dev/null
+  rm -f "$stamp"
   log_info "downloading $url to the JetKVM as $name"
   dir=/userdata/jetkvm/images
   ssh -i "$key" -o BatchMode=yes -o ConnectTimeout=10 \
       -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$FAKEFISH_STATE_DIR/known_hosts" \
       "root@$BMC_ENDPOINT" "wget -q -O '$dir/$name.part' '$url' && mv '$dir/$name.part' '$dir/$name'" \
     || { log_error "download onto the JetKVM failed"; exit 1; }
+  [ -n "$want_tag" ] && printf '%s\n' "$want_tag" > "$stamp"
 fi
 
 [ -n "$mounted" ] && jetkvm media unmount 2>/dev/null
