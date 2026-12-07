@@ -70,8 +70,14 @@ check "http mode mounts the URL"               0 env MEDIA_MODE=http "$s/mountcd
 expect 'grep -q "media mount-url http://192.0.2.9/isos/other.iso" $work/calls.log'
 check "mount rejects a URL with a quote"       1 "$s/mountcd.sh" "http://192.0.2.9/a'b.iso"
 check "mount rejects a non-http URL"           1 "$s/mountcd.sh" "ftp://192.0.2.9/a.iso"
+check "media status prints the mounted URL"    0 "$s/mediastatus.sh";       expect '[ "$(cat $work/out)" = http://192.0.2.9/isos/other.iso ]'
 check "unmount"                                0 "$s/unmountcd.sh";         expect '[ ! -s $work/mounted ]'
 check "unmount with nothing mounted"           0 "$s/unmountcd.sh"
 check "no power control: power off is refused" 1 env POWER_BACKEND=none STATUS_PROBE=fixed:On "$s/poweroff.sh"
 expect '! grep -q "$BMC_PASSWORD" $work/calls.log'
+check "media status prints nothing when empty" 0 "$s/mediastatus.sh";       expect '[ ! -s $work/out ]'
+echo Off > "$work/power"
+check "a rejected password exits 3: power on"  3 env FAKE_BAD_PASSWORD=1 "$s/poweron.sh"
+check "a rejected password exits 3: mount"     3 env FAKE_BAD_PASSWORD=1 MEDIA_MODE=http "$s/mountcd.sh" "http://192.0.2.9/isos/other.iso"
+check "a rejected password exits 3: media status" 3 env FAKE_BAD_PASSWORD=1 "$s/mediastatus.sh"
 echo; [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

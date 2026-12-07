@@ -22,6 +22,7 @@ const usage = `usage: jetkvmctl [flags] <command>
   status                      print On or Off (DC output, read from /metrics; no session)
   watts                       print the DC module's power draw
   power on|off|cycle          switch the DC output and wait until the device reports it
+                              (cycle confirms the output went off before switching it on)
   media state                 print the virtual media state as JSON
   media list                  print the files in the device's image storage as JSON
   media mount-url <url>       mount an ISO straight from an HTTP(S) URL as a CD-ROM
@@ -82,8 +83,12 @@ func main() {
 	// them (plus the time a session takes to set up) unless -timeout was given.
 	explicit := false
 	flag.Visit(func(f *flag.Flag) { explicit = explicit || f.Name == "timeout" })
-	if !explicit && len(args) > 1 && args[0] == "power" && (args[1] == "on" || args[1] == "off") {
-		if need := time.Duration(powerAttempts()) * (envMs("JETKVM_POWER_WAIT_MS", 15000) + 15*time.Second); need > *timeout {
+	if !explicit && len(args) > 1 && args[0] == "power" {
+		need := time.Duration(powerAttempts()) * (envMs("JETKVM_POWER_WAIT_MS", 15000) + 15*time.Second)
+		if args[1] == "cycle" { // an off, the pause, then an on
+			need = 2*need + *cycleOff
+		}
+		if (args[1] == "on" || args[1] == "off" || args[1] == "cycle") && need > *timeout {
 			*timeout = need
 		}
 	}
@@ -182,61 +187,61 @@ func call1(ctx context.Context, c *jetkvm.Client, method string, params map[stri
 }
 
 func power(ctx context.Context, c *jetkvm.Client, action string, cycleOff time.Duration) error {
-	set := func(call jetkvm.RPC, on bool) error {
-		_, err := call("setDCPowerState", map[string]any{"enabled": on})
-		return err
-	}
-	powerWait := envMs("JETKVM_POWER_WAIT_MS", 15000)
-	var want bool
 	switch action {
-	case "on", "off":
-		want = action == "on"
-		// Already there: do not take over the session for nothing.
-		if on, err := c.DCOn(ctx); err == nil && on == want {
-			return nil
-		}
-		// The DC module sometimes ignores a switch request, mostly right after the machine has
-		// booted: the RPC succeeds and the output never changes. Send it again instead of failing.
-		// A rejected password is never sent twice, and nothing is retried once time has run out.
-		attempts := powerAttempts()
-		var err error
-		for i := 1; i <= attempts; i++ {
-			if err = c.Session(ctx, func(call jetkvm.RPC) error { return set(call, want) }); err == nil {
-				if err = c.WaitDC(ctx, want, powerWait); err == nil {
-					return nil
-				}
-			}
-			if errors.Is(err, jetkvm.ErrAuth) || ctx.Err() != nil {
-				return err
-			}
-			if i < attempts {
-				fmt.Fprintf(os.Stderr, "jetkvmctl: power %s, attempt %d of %d: %v; sending it again\n", action, i, attempts, err)
-			}
-		}
-		return err
+	case "on":
+		return switchDC(ctx, c, true)
+	case "off":
+		return switchDC(ctx, c, false)
 	case "cycle":
-		want = true
-		err := c.Session(ctx, func(call jetkvm.RPC) error {
-			if err := set(call, false); err != nil {
-				return err
-			}
-			time.Sleep(cycleOff)
-			var err error
-			for attempt := 0; attempt < 3; attempt++ {
-				if err = set(call, true); err == nil {
-					return nil
-				}
-				time.Sleep(time.Second)
-			}
-			return fmt.Errorf("DC output was switched OFF but could not be switched back on: %w", err)
+		// Off and on are each confirmed against /metrics and resent if the module ignored them.
+		// Without the check, an ignored "off" would look like a successful restart of a machine
+		// that never lost power.
+		if err := switchDC(ctx, c, false); err != nil {
+			return fmt.Errorf("power cycle: the output did not go off, nothing was restarted: %w", err)
+		}
+		select {
+		case <-time.After(cycleOff):
+		case <-ctx.Done():
+			return fmt.Errorf("power cycle: DC output was switched OFF and time ran out before it was switched back on: %w", ctx.Err())
+		}
+		if err := switchDC(ctx, c, true); err != nil {
+			return fmt.Errorf("power cycle: DC output was switched OFF but could not be switched back on: %w", err)
+		}
+		return nil
+	}
+	return fmt.Errorf("power: want on, off or cycle, got %q", action)
+}
+
+// switchDC sets the DC output and returns once /metrics reports the new state.
+func switchDC(ctx context.Context, c *jetkvm.Client, want bool) error {
+	word := map[bool]string{true: "on", false: "off"}[want]
+	// Already there: do not take over the session for nothing.
+	if on, err := c.DCOn(ctx); err == nil && on == want {
+		return nil
+	}
+	// The DC module sometimes ignores a switch request, mostly right after the machine has
+	// booted: the RPC succeeds and the output never changes. Send it again instead of failing.
+	// A rejected password is never sent twice, and nothing is retried once time has run out.
+	attempts, powerWait := powerAttempts(), envMs("JETKVM_POWER_WAIT_MS", 15000)
+	var err error
+	for i := 1; i <= attempts; i++ {
+		err = c.Session(ctx, func(call jetkvm.RPC) error {
+			_, err := call("setDCPowerState", map[string]any{"enabled": want})
+			return err
 		})
-		if err != nil {
+		if err == nil {
+			if err = c.WaitDC(ctx, want, powerWait); err == nil {
+				return nil
+			}
+		}
+		if errors.Is(err, jetkvm.ErrAuth) || ctx.Err() != nil {
 			return err
 		}
-	default:
-		return fmt.Errorf("power: want on, off or cycle, got %q", action)
+		if i < attempts {
+			fmt.Fprintf(os.Stderr, "jetkvmctl: power %s, attempt %d of %d: %v; sending it again\n", word, i, attempts, err)
+		}
 	}
-	return c.WaitDC(ctx, want, powerWait)
+	return err
 }
 
 // mediaMode is CDROM or Disk. The old scripts passed "ro", which the device
