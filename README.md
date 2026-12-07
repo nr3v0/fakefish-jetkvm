@@ -11,18 +11,18 @@ media mounting and key macros have not been run on hardware yet.**
 
 | Path | What |
 |---|---|
-| `jetkvm_scripts/` | The eight contract scripts, `common.sh`, the container entrypoint |
-| `cmd/jetkvmctl`, `internal/jetkvm` | Go client for the JetKVM: one 11 MB static binary |
+| `jetkvm_scripts/` | The eight contract scripts, `mediastatus.sh`, `common.sh`, the container entrypoint |
+| `cmd/jetkvmctl` | Command line for the JetKVM on the `jetkvm` package of [go-device-clients](https://github.com/nr3v0/go-device-clients): one 11 MB static binary |
 | `tests/` | Script tests with a stand-in for `jetkvmctl` (`make test`) |
 | `examples/` | Start/stop scripts and a Quadlet template (the template is untried) |
 
 ## jetkvmctl
 
-Replaces the Rust `jetkvm_client` (a 248 MB debug binary that needed GStreamer). The session code is copied
-from the JetKVM driver of a companion dashboard project; keep the two in step.
+Replaces the Rust `jetkvm_client` (a 248 MB debug binary that needed GStreamer). It is a command line on the `jetkvm` package of
+[go-device-clients](https://github.com/nr3v0/go-device-clients), which a companion dashboard uses as well.
 
 ```
-jetkvmctl status | watts                 from /metrics: no login session, signs nobody out
+jetkvmctl status | watts                 from /metrics: no session, signs nobody out (some units want the password for it)
 jetkvmctl power on|off|cycle             setDCPowerState, then waits until /metrics confirms
 jetkvmctl media state|list|mount-file <name>|mount-url <url>|unmount|delete <name>
 jetkvmctl keys Delete wait:1500 F11 Downx3 Ctrl+Alt+Delete     whole sequence in one session
@@ -131,3 +131,16 @@ Key tokens are the same on every provider: `Delete`, `KpDelete`, `Enter`, `Esc`,
 `Tab`, `Space`, `F1`-`F12`, letters, digits, chords like `Ctrl+Alt+Delete`, repeats like `Downx3`, and
 `wait:<ms>`. Shipped profiles: `default` (the sequence the multiaz mini PCs used), `f11-first-entry` and
 `example-script` (templates, not tried on any machine).
+
+## Login failures and media state
+
+- A script exits **3** when the device rejects the caller's user name or password, and FakeFish
+  answers **401**. Any other failure exits 1 (400, or 503 for a status read).
+- `mediastatus.sh` prints what the device has attached as the virtual CD, or nothing. FakeFish runs
+  it for `GET VirtualMedia/Cd`, so the answer is right after a container restart and after a change
+  made on the device itself. `FAKEFISH_MEDIA_STATE=memory` turns that off.
+- On a JetKVM, reading the media state opens a session, which signs a browser out of the device. Set
+  `FAKEFISH_MEDIA_STATE=memory` if something polls `VirtualMedia/Cd` often.
+- `power cycle` (used by `restart.sh`) switches the output off, waits until the device reports it off,
+  pauses, and switches it on again; each step is resent like `power on|off`. If the output never goes
+  off, the restart fails instead of reporting a restart that did not happen.

@@ -2,6 +2,8 @@
 # Stand-in for jetkvmctl: keeps power and media state in $FAKE_DIR and logs every call.
 d="${FAKE_DIR:?}"; echo "$*" >> "$d/calls.log"
 while [ "${1#-}" != "$1" ]; do shift 2; done   # skip "-flag value" pairs
+# FAKE_BAD_PASSWORD=1: every command that needs a session is rejected, like the real client (exit 3).
+if [ -n "${FAKE_BAD_PASSWORD:-}" ] && [ "$1" != status ]; then echo "jetkvmctl: wrong password" >&2; exit 3; fi
 case "$1 ${2:-}" in
   "status ")       cat "$d/power" ;;
   "power on")      echo On > "$d/power" ;;

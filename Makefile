@@ -1,13 +1,16 @@
 IMAGE      ?= localhost/fakefish-jetkvm
 TAG        ?= latest
 CORE_IMAGE ?= localhost/fakefish-core:latest
+# Extra flags for podman build. --pull=never stops podman from replacing a core you have just
+# built locally with an older one of the same name from a registry.
+BUILD_FLAGS ?=
 GO_IMAGE   ?= docker.io/library/golang:1.24
 
 .PHONY: build test test-go test-scripts jetkvmctl
 
 ## Build the provider image. Build the core first: `make -C ../fakefish-ipmi core`.
 build:
-	podman build --network host -f Containerfile --build-arg CORE_IMAGE=$(CORE_IMAGE) --build-arg GO_IMAGE=$(GO_IMAGE) -t $(IMAGE):$(TAG) .
+	podman build --network host $(BUILD_FLAGS) -f Containerfile --build-arg CORE_IMAGE=$(CORE_IMAGE) --build-arg GO_IMAGE=$(GO_IMAGE) -t $(IMAGE):$(TAG) .
 
 ## All tests. None of them needs a device.
 test: test-go test-scripts

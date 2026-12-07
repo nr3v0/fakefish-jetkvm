@@ -19,7 +19,7 @@ ff_lock "media-$BMC_ENDPOINT" || exit 1
 
 if [ "${MEDIA_MODE:-storage}" = http ]; then
   jetkvm media unmount 2>/dev/null
-  jetkvm media mount-url "$url" || exit 1
+  jetkvm media mount-url "$url" || exit $?
   log_info "mounted $url over HTTP"
   exit 0
 fi
@@ -37,8 +37,8 @@ head=$(curl -sILk --max-time 20 "$url" | tr -d '\r')
 want_size=$(echo "$head" | awk 'tolower($1)=="content-length:"{v=$2} END{print v}')
 want_tag=$(echo "$head" | awk 'tolower($1)=="etag:"{e=$0} tolower($1)=="last-modified:"{m=$0} END{print (e != "" ? e : m)}')
 stamp="$FAKEFISH_STATE_DIR/media-$(echo "$BMC_ENDPOINT" | tr -c 'A-Za-z0-9._\n-' '_')-$name.tag"
-have_size=$(jetkvm media list | jq -r --arg n "$name" '.files[]? | select(.filename == $n) | .size') || exit 1
-mounted=$(jetkvm media state | jq -r '.filename // empty') || exit 1
+have_size=$(jetkvm media list | jq -r --arg n "$name" '.files[]? | select(.filename == $n) | .size') || exit $?
+mounted=$(jetkvm media state | jq -r '.filename // empty') || exit $?
 
 same=no
 if [ -n "$have_size" ] && { [ -z "$want_size" ] || [ "$want_size" = "$have_size" ]; }; then
@@ -68,5 +68,5 @@ else
 fi
 
 [ -n "$mounted" ] && jetkvm media unmount 2>/dev/null
-jetkvm media mount-file "$name" || exit 1
+jetkvm media mount-file "$name" || exit $?
 log_info "mounted $name"
