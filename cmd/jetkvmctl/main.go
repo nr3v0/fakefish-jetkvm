@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"fakefish-jetkvm/internal/jetkvm"
+	"github.com/nr3v0/go-device-clients/jetkvm"
 )
 
 const usage = `usage: jetkvmctl [flags] <command>

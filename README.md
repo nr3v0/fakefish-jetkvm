@@ -12,14 +12,14 @@ media mounting and key macros have not been run on hardware yet.**
 | Path | What |
 |---|---|
 | `jetkvm_scripts/` | The eight contract scripts, `mediastatus.sh`, `common.sh`, the container entrypoint |
-| `cmd/jetkvmctl`, `internal/jetkvm` | Go client for the JetKVM: one 11 MB static binary |
+| `cmd/jetkvmctl` | Command line for the JetKVM on the `jetkvm` package of [go-device-clients](https://github.com/nr3v0/go-device-clients): one 11 MB static binary |
 | `tests/` | Script tests with a stand-in for `jetkvmctl` (`make test`) |
 | `examples/` | Start/stop scripts and a Quadlet template (the template is untried) |
 
 ## jetkvmctl
 
-Replaces the Rust `jetkvm_client` (a 248 MB debug binary that needed GStreamer). The session code is copied
-from the JetKVM driver of a companion dashboard project; keep the two in step.
+Replaces the Rust `jetkvm_client` (a 248 MB debug binary that needed GStreamer). It is a command line on the `jetkvm` package of
+[go-device-clients](https://github.com/nr3v0/go-device-clients), which a companion dashboard uses as well.
 
 ```
 jetkvmctl status | watts                 from /metrics: no session, signs nobody out (some units want the password for it)
