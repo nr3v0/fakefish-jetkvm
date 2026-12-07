@@ -67,6 +67,9 @@ removed: the shared core, `POWER_BACKEND=pdu` and `jetkvmctl keys Ctrl+Alt+Delet
 | podman secret `fakefish_ssh_key` or `FAKEFISH_SSH_KEY` | Private key for `root@<jetkvm>`; only for `MEDIA_MODE=storage` |
 | `JETKVM_MEDIA_MODE` | `CDROM` (default) or `Disk` |
 | `BOOT_MACRO_TIMEOUT` | Seconds allowed for the key macro, default 120 |
+| `JETKVM_POWER_WAIT_MS` | How long to wait for the DC output to report the new state after a switch request, default 15000 |
+| `JETKVM_POWER_ATTEMPTS` | How many times an on or off request is sent before giving up, default 3. The DC module sometimes ignores a request made right after the machine has booted. A rejected password is not retried. The client's time limit grows to fit: attempts x (wait + 15 s) |
+| `MEDIA_ALWAYS_DOWNLOAD` | `1`: download the ISO on every insert. Default `0`: reuse the copy on the JetKVM while the server reports the same size and the same `ETag` (or `Last-Modified`) as when it was downloaded |
 
 ## Settings shared by providers on the core
 

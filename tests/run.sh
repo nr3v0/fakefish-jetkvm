@@ -41,6 +41,31 @@ check "mounting it again changes nothing"      0 "$s/mountcd.sh" "http://192.0.2
 expect '! grep -q "mount-file\|unmount" $work/calls.log'
 check "mount never switches power"             0 true;                      expect '! grep -q "^power" $work/calls.log'
 check "a missing ISO needs the SSH key"        1 "$s/mountcd.sh" "http://192.0.2.9/isos/other.iso"
+# stale-ISO detection: a fake curl reports a fixed size and an ETag, a fake ssh "downloads"
+mkdir -p "$work/bin"; : > "$work/key"
+cat > "$work/bin/curl" <<'EOF'
+#!/bin/bash
+printf 'HTTP/1.1 200 OK\r\nContent-Length: 4096\r\nETag: "%s"\r\n' "$(cat "$FAKE_DIR/etag")"
+EOF
+cat > "$work/bin/ssh" <<'EOF'
+#!/bin/bash
+echo ssh >> "$FAKE_DIR/calls.log"
+echo '{"files":[{"filename":"agent.iso","size":4096}]}' > "$FAKE_DIR/files"
+EOF
+chmod +x "$work/bin/curl" "$work/bin/ssh"
+tagged="env PATH=$work/bin:$PATH JETKVM_SSH_KEY=$work/key"
+echo v1 > "$work/etag"; : > "$work/calls.log"
+check "same name and size, no record: download"  0 $tagged "$s/mountcd.sh" "http://192.0.2.9/isos/agent.iso"
+expect 'grep -q "media delete agent.iso" $work/calls.log && grep -qx ssh $work/calls.log'
+: > "$work/calls.log"
+check "same ETag as recorded: reuse the file"    0 $tagged "$s/mountcd.sh" "http://192.0.2.9/isos/agent.iso"
+expect '! grep -q "delete\|ssh" $work/calls.log'
+echo v2 > "$work/etag"
+check "rebuilt ISO, same size, new ETag: download" 0 $tagged "$s/mountcd.sh" "http://192.0.2.9/isos/agent.iso"
+expect 'grep -q "media delete agent.iso" $work/calls.log && grep -qx ssh $work/calls.log && [ "$(cat $work/mounted)" = agent.iso ]'
+: > "$work/calls.log"
+check "MEDIA_ALWAYS_DOWNLOAD=1 downloads anyway"  0 $tagged MEDIA_ALWAYS_DOWNLOAD=1 "$s/mountcd.sh" "http://192.0.2.9/isos/agent.iso"
+expect 'grep -qx ssh $work/calls.log'
 check "http mode mounts the URL"               0 env MEDIA_MODE=http "$s/mountcd.sh" "http://192.0.2.9/isos/other.iso"
 expect 'grep -q "media mount-url http://192.0.2.9/isos/other.iso" $work/calls.log'
 check "mount rejects a URL with a quote"       1 "$s/mountcd.sh" "http://192.0.2.9/a'b.iso"
