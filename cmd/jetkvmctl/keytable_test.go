@@ -40,18 +40,6 @@ func TestKeyTableMatchesShellLibrary(t *testing.T) {
 	// Grammar: chords, repeats, waits, and names that end in "x<digits>" or contain an x.
 	tokens = append(tokens, "Ctrl+Alt+Delete", "Downx3", "x", "xx2", "F1x2", "wait:1500", "Shift+ax2", "0x63x2")
 
-	// go-device-clients up to v0.1.0 reads "0x63" as the key "0" 63 times (fixed after it).
-	// Until this repository requires the fixed release, leave that token out here.
-	if st, _ := jetkvm.ParseSequence([]string{"0x63"}); len(st) != 1 {
-		t.Log("this go-device-clients still splits 0x63 into a repeat: not comparing bare 0xNN tokens with decimal digits")
-		kept := tokens[:0]
-		for _, tok := range tokens {
-			if tok != "0x63" {
-				kept = append(kept, tok)
-			}
-		}
-		tokens = kept
-	}
 	want, err := jetkvm.ParseSequence(tokens)
 	if err != nil {
 		t.Fatalf("Go parser: %v", err)
