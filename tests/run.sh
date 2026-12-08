@@ -103,4 +103,34 @@ echo Off > "$work/power"
 check "a rejected password exits 3: power on"  3 env FAKE_BAD_PASSWORD=1 "$s/poweron.sh"
 check "a rejected password exits 3: mount"     3 env FAKE_BAD_PASSWORD=1 MEDIA_MODE=http "$s/mountcd.sh" "http://192.0.2.9/isos/other.iso"
 check "a rejected password exits 3: media status" 3 env FAKE_BAD_PASSWORD=1 "$s/mediastatus.sh"
+# a boot macro that fails must not turn a power-on that worked into a failed Reset
+echo Off > "$work/power"
+check "boot once, macro: arm again"            0 env BOOT_ONCE_STRATEGY=macro "$s/bootfromcdonce.sh"
+check "a failed macro leaves power on a success" 0 env $fast BOOT_MACRO_MENU_CHECK=text:Setup "$s/poweron.sh"
+expect '[ "$(cat $work/power)" = On ] && grep -q "boot macro failed" $work/err'
+# PDU backend: the outlet is switched with the instance's key, so the JetKVM has to accept the
+# caller's password first. A fake unifi-pdu records what it was asked to do.
+cat > "$work/bin/unifi-pdu" <<'EOF3'
+#!/bin/bash
+echo "pdu $*" >> "$FAKE_DIR/calls.log"; [ "$1" = status ] && cat "$FAKE_DIR/outlet"; exit 0
+EOF3
+chmod +x "$work/bin/unifi-pdu"; echo Off > "$work/outlet"; : > "$work/calls.log"
+pdu="env POWER_BACKEND=pdu UNIFI_PDU_BIN=$work/bin/unifi-pdu FAKEFISH_LOCK_DIR=$work/locks"; mkdir -p "$work/locks"
+check "pdu: reading the outlet needs no login"   0 $pdu FAKE_BAD_PASSWORD=1 "$s/status.sh"
+check "pdu: a rejected password switches nothing" 3 $pdu FAKE_BAD_PASSWORD=1 "$s/poweroff.sh"
+expect '! grep -q "pdu off\|pdu on\|pdu cycle" $work/calls.log'
+check "pdu: restart with a rejected password"    3 $pdu FAKE_BAD_PASSWORD=1 "$s/restart.sh"
+expect '! grep -q "pdu cycle" $work/calls.log'
+check "pdu: device down, caller never seen: refused" 1 $pdu JETKVMCTL=/bin/false "$s/poweroff.sh"
+expect '! grep -q "pdu off" $work/calls.log'
+check "pdu: an accepted password switches"       0 $pdu "$s/poweroff.sh"
+expect 'grep -q "pdu off" $work/calls.log && ls $work/locks/caller-*.ok >/dev/null'
+: > "$work/calls.log"
+check "pdu: device down, same caller as last time: allowed" 0 $pdu JETKVMCTL=/bin/false "$s/poweroff.sh"
+expect 'grep -q "pdu off" $work/calls.log'
+: > "$work/calls.log"
+check "pdu: device down, another password: refused" 1 $pdu JETKVMCTL=/bin/false BMC_PASSWORD=guess "$s/poweroff.sh"
+expect '! grep -q "pdu off" $work/calls.log'
+check "pdu: PDU_ALLOW_UNVERIFIED lets it through" 0 $pdu JETKVMCTL=/bin/false BMC_PASSWORD=guess PDU_ALLOW_UNVERIFIED=true "$s/poweroff.sh"
+expect 'grep -q "pdu off" $work/calls.log'
 echo; [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

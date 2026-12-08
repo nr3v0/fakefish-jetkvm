@@ -24,7 +24,6 @@ __pycache__/
 
 # local builds
 bin/jetkvmctl
-examples/*.env
 .secrets/
 # rendered Quadlet units
 /out/
