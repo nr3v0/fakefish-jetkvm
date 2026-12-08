@@ -3,6 +3,11 @@
 Semantic versioning: MAJOR for a change an existing deployment has to follow, MINOR for something new, PATCH
 for a fix. The number is in `VERSION`.
 
+## 0.2.3 (2026-12-08)
+
+### Security
+- go-device-clients v0.2.2: `github.com/pion/stun/v3` v3.1.7 replaces a version with a known advisory.
+
 ## 0.2.2 (2026-12-08)
 
 ### Security
