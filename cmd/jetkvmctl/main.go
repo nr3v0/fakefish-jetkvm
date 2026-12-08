@@ -33,6 +33,7 @@ const usage = `usage: jetkvmctl [flags] <command>
                               Downx3 0x63 wait:1500
   rpc <method> [json-params]  call any JSON-RPC method and print the result
 
+TLS_PIN=auto pins the key of a JetKVM reached over https:// at first contact.
 Host comes from -host, JETKVM_HOST or BMC_ENDPOINT. Password comes from
 JETKVM_PASSWORD or BMC_PASSWORD. Every command except status and watts takes
 over the JetKVM's single session and signs out a browser that is logged in.
@@ -77,6 +78,15 @@ func main() {
 	c, err := jetkvm.New(*host, env("JETKVM_PASSWORD", "BMC_PASSWORD"), *verify)
 	if err != nil {
 		fail(err)
+	}
+	// TLS_PIN=auto: trust on first use for a JetKVM reached over https:// (the key it presents
+	// is recorded in FAKEFISH_LOCK_DIR and required from then on). -verify-tls wins over it.
+	if !*verify && strings.EqualFold(os.Getenv("TLS_PIN"), "auto") {
+		dir := os.Getenv("FAKEFISH_LOCK_DIR")
+		if dir == "" {
+			dir = os.TempDir()
+		}
+		c.PinTLS(dir)
 	}
 	// "power on|off" may send the request several times, each followed by a wait for the output
 	// to change. The default limit would cut the last attempt short, so make room for all of

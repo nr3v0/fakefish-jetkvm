@@ -3,6 +3,14 @@
 Semantic versioning: MAJOR for a change an existing deployment has to follow, MINOR for something new, PATCH
 for a fix. The number is in `VERSION`.
 
+## 0.2.1 (2026-12-08)
+
+### Added
+- `jetkvmctl` honours `TLS_PIN=auto` for a JetKVM reached over `https://` (go-device-clients v0.2.0).
+
+### Fixed
+- A raw key code such as `0x63` in a boot macro was sent as the key `0` pressed 63 times (go-device-clients v0.2.0).
+
 ## 0.2.0 (2026-12-08)
 
 ### Added
