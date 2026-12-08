@@ -37,6 +37,8 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: fakefish-jetkvm/go.mod
+      - name: The tag must be the release number in VERSION
+        run: test "v$(cat fakefish-jetkvm/VERSION)" = "$TAG" || { echo "tag $TAG, but VERSION says $(cat fakefish-jetkvm/VERSION)"; exit 1; }
       - name: Test
         run: make -C fakefish-jetkvm test
       - name: Build the shared core

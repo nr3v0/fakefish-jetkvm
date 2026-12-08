@@ -19,7 +19,8 @@ detach and re-attach the CD; the one time that happened to a running Linux host 
 | `jetkvm_scripts/` | The eight contract scripts, `mediastatus.sh`, `common.sh`, the container entrypoint |
 | `cmd/jetkvmctl` | Command line for the JetKVM on the `jetkvm` package of [go-device-clients](https://github.com/nr3v0/go-device-clients): one 11 MB static binary |
 | `tests/` | Script tests with a stand-in for `jetkvmctl` (`make test`) |
-| `examples/` | Start/stop scripts for throw-away containers |
+| `quadlet.mk`, `quadlet/` | `make run` (throw-away containers) and the Quadlet units; the same file in every provider |
+| `VERSION`, `CHANGELOG.md` | The release number and what changed |
 | `quadlet/`, `quadlet.mk` | Quadlet template and the `render` / `install` targets |
 | `.github/workflows/` | Build and push on a version tag |
 
@@ -78,126 +79,26 @@ removed: the shared core, `POWER_BACKEND=pdu` and `jetkvmctl keys Ctrl+Alt+Delet
 | `JETKVM_POWER_ATTEMPTS` | How many times an on or off request is sent before giving up, default 3. The DC module sometimes ignores a request made right after the machine has booted. A rejected password is not retried. The client's time limit grows to fit: attempts x (wait + 15 s) |
 | `MEDIA_ALWAYS_DOWNLOAD` | `1`: download the ISO on every insert. Default `0`: reuse the copy on the JetKVM while the server reports the same size and the same `ETag` (or `Last-Modified`) as when it was downloaded |
 
-## Settings shared by providers on the core
+## Shared with the other providers
 
-| Variable | Values | Meaning |
-|---|---|---|
-| `POWER_BACKEND` | `dc` (JetKVM default), `atx` (kvmd), `pdu`, `none` (PiKVM default) | How power is switched and read |
-| `STATUS_PROBE` | `ping:<addr>`, `tcp:<addr>:<port>`, `fixed:On`, `fixed:Off` | With `POWER_BACKEND=none`: how `PowerState` is guessed. Unset means `GET Systems/1` returns 503. |
-| `RESTART_OFF_SECONDS` | 5 (dc), 10 (pdu) | Off time during a restart |
-| `BOOT_ONCE_STRATEGY` | `passive` (default), `macro` | See "Boot once from CD" |
-| `BOOT_MACRO` | a name, default `default` | Which macro `macro` plays |
-| `FAKEFISH_LOCK_DIR` | a directory | Where locks live. Mount one shared volume here in every container that uses the same PDU. |
-| `IS_DEBUG` | `true` | Debug logging from the scripts |
+Everything the providers have in common is described once, in [the shared core's page](https://github.com/nr3v0/fakefish-ipmi/blob/main/docs/core.md):
+[settings](https://github.com/nr3v0/fakefish-ipmi/blob/main/docs/core.md#settings), [who may do what](https://github.com/nr3v0/fakefish-ipmi/blob/main/docs/core.md#who-may-do-what), the [UniFi PDU outlet](https://github.com/nr3v0/fakefish-ipmi/blob/main/docs/core.md#unifi-pdu-outlet-power_backendpdu),
+[boot once from CD](https://github.com/nr3v0/fakefish-ipmi/blob/main/docs/core.md#boot-once-from-cd) with key tokens and screen checks, [media state](https://github.com/nr3v0/fakefish-ipmi/blob/main/docs/core.md#media-state),
+[running it](https://github.com/nr3v0/fakefish-ipmi/blob/main/docs/core.md#running-it) (`make run`, Quadlet units) and [versions and releases](https://github.com/nr3v0/fakefish-ipmi/blob/main/docs/core.md#versions-and-releases).
 
-### UniFi PDU outlet (`POWER_BACKEND=pdu`)
+What is particular to this provider:
 
-`unifi-pdu status|watts|on|off|cycle|list` (`/opt/fakefish/bin/unifi-pdu` in the images) is the single helper every
-provider uses. It is a small Go program in the shared core.
-
-| Variable | Meaning |
-|---|---|
-| `UNIFI_URL` | Controller, e.g. `https://unifi.example.lan` |
-| `UNIFI_API_KEY` | A UniFi Network API key, supplied at run time (never built into the image). Or `UNIFI_API_KEY_FILE`, or a secret mounted at `/run/secrets/unifi_api_key` |
-| `UNIFI_SITE` | Default `default` |
-| `PDU` | The PDU's MAC, controller name or IP |
-| `PDU_OUTLET` | Outlet index |
-| `UNIFI_VERIFY_TLS` | `true` to verify the controller certificate |
-| `UNIFI_DRY_RUN` | `1` prints what a switch would do and changes nothing |
-
-A switch takes a lock per PDU, rewrites only its own outlet's entry, then waits until the PDU reports the
-new relay state, re-applying up to three times if another writer undid it.
-
-## Boot once from CD
-
-Only IPMI can set a real one-time override. For KVMs, `bootfromcdonce.sh` follows `BOOT_ONCE_STRATEGY`:
-
-- **`passive`**: does nothing. Put the USB CD ahead of the disk in the firmware boot order once, and
-  mounting the ISO is what boots it. Also right for a blank disk.
-- **`macro`**: *arms* a key macro. It is not played yet, because the caller sends its own `Reset` next.
-  `poweron.sh` or `restart.sh` plays it right after the next real power-on, then disarms it.
-
-A macro is chosen by name with `BOOT_MACRO` and looked up as `<name>.sh` or `<name>.env`, first in the
-provider's `custom_scripts/macros/`, then in the shared `lib/macros/`:
-
-- **`<name>.env`** sets variables for the built-in sequence. Any of them can also be set on the instance,
-  which wins over the profile.
-
-  | Variable | `default` profile | Step |
-  |---|---|---|
-  | `BOOT_MACRO_START_DELAY_MS` | 2000 | wait after power-on |
-  | `BOOT_MACRO_ENTER_KEY`, `_ENTER_COUNT`, `_ENTER_INTERVAL_MS` | `KpDelete`, 6, 1500 | hammer the key that opens setup or the boot menu |
-  | `BOOT_MACRO_MENU_DELAY_MS` | 5000 | wait for the menu to draw |
-  | `BOOT_MACRO_NAV_KEYS`, `_NAV_INTERVAL_MS` | `Left Up Up`, 300 | move to the CD entry |
-  | `BOOT_MACRO_CONFIRM_DELAY_MS`, `_CONFIRM_KEYS`, `_CONFIRM_INTERVAL_MS` | 1000, `Enter Enter`, 500 | confirm |
-
-- **`<name>.sh`** is a script for anything else. It is sourced with `hid_sequence`, `sleep_ms`, `log_info`
-  and `BOOT_MODE` available: `hid_sequence wait:1500 F12x8 wait:3000 Down Enter`.
-
-Key tokens are the same on every provider: `Delete`, `KpDelete`, `Enter`, `Esc`, `Up`/`Down`/`Left`/`Right`,
-`Tab`, `Space`, `F1`-`F12`, letters, digits, chords like `Ctrl+Alt+Delete`, repeats like `Downx3`, and
-`wait:<ms>`. Shipped profiles: `default` (the sequence the multiaz mini PCs used), `f11-first-entry` and
-`example-script` (templates, not tried on any machine).
-
-### Screen checks
-
-A macro on timing alone sends its navigation keys whether or not the menu appeared: into a login prompt, if the
-machine booted its disk instead. With a check the macro looks at the screen between the two halves:
-
-| Variable | Meaning |
-|---|---|
-| `BOOT_MACRO_MENU_CHECK` | Checked after the enter keys. The navigation keys are only sent once it passes; otherwise the macro fails and sends nothing more |
-| `BOOT_MACRO_MENU_TIMEOUT_MS` | How long to wait for it, default 20000 |
-| `BOOT_MACRO_RESULT_CHECK` | Checked after the confirm keys; the macro fails if it does not pass |
-| `BOOT_MACRO_RESULT_TIMEOUT_MS` | How long to wait for it, default 60000 |
-
-A check is `bright:<n>` (mean screen brightness, 0 to 255, at least n), `dark:<n>` (at most n) or `text:<regex>`
-(the text on the screen matches, case ignored). A `.sh` macro can call `wait_for_screen <check> [timeout-ms]`
-itself. Both are off unless set.
-
-On a JetKVM only `bright:` and `dark:` are available (there is no OCR). The provider takes one raw frame from the
-JetKVM's capture device over SSH (needs the SSH key) and averages it; that takes about a second. A text console
-reads about 23; a firmware setup screen is far brighter, but the threshold for your firmware has to be measured
-once: `podman exec <container> env BMC_ENDPOINT=<jetkvm> bash -c '. /opt/fakefish/custom_scripts/common.sh; screen_brightness'`
-while the setup screen is showing. With no video signal the reading fails after 8 seconds.
-
-## Login failures and media state
-
-- A script exits **3** when the device rejects the caller's user name or password, and FakeFish
-  answers **401**. Any other failure exits 1 (400, or 503 for a status read).
-- `mediastatus.sh` prints what the device has attached as the virtual CD, or nothing. FakeFish runs
-  it for `GET VirtualMedia/Cd`, so the answer is right after a container restart and after a change
-  made on the device itself. `FAKEFISH_MEDIA_STATE=memory` turns that off.
-- On a JetKVM, reading the media state opens a session, which signs a browser out of the device. Set
+- **Power:** `POWER_BACKEND` is `dc` (default: the DC power module), `pdu` or `none`. `RESTART_OFF_SECONDS` defaults to 5 (dc) and 10 (pdu).
+- **Caller check** (before a PDU switch): a JetKVM session with the caller's password. Like every session, it signs a browser out of the device.
+- **Screen checks:** only `bright:` and `dark:` (there is no OCR). The provider takes one raw frame from the JetKVM's
+  capture device over SSH (needs the SSH key) and averages it; that takes about a second. A text console reads about
+  23; a firmware setup screen is far brighter, but the threshold for your firmware has to be measured once:
+  `podman exec <container> env BMC_ENDPOINT=<jetkvm> bash -c '. /opt/fakefish/custom_scripts/common.sh; screen_brightness'`
+  while the setup screen is showing. With no video signal the reading fails after 8 seconds.
+- **Media state:** reading it opens a session, which signs a browser out of the device. Set
   `FAKEFISH_MEDIA_STATE=memory` if something polls `VirtualMedia/Cd` often.
-- `power cycle` (used by `restart.sh`) switches the output off, waits until the device reports it off,
-  pauses, and switches it on again; each step is resent like `power on|off`. If the output never goes
-  off, the restart fails instead of reporting a restart that did not happen.
-
-## Persistent service (Quadlet)
-
-The same in every FakeFish provider repository (`quadlet.mk`, `quadlet/`):
-
-```sh
-cp .env.example .env      # INSTANCES="<name>=<JetKVM address>=<port> ..."
-make render               # one unit per machine in out/, from quadlet/*.container.tpl (envsubst)
-make diff                 # compare with the installed units
-make install              # copy to ~/.config/containers/systemd/, restart the user services
-make status
-make uninstall
-```
-
-Each machine gets a rootless user unit `fakefish-<name>.service` that publishes its port, shares a lock folder
-with the other instances on the host, and reads its settings from `~/.config/fakefish/fakefish-<name>.env`
-(created from `quadlet/instance.env.example` on the first install; edit it, then restart the unit). An installed
-unit that differs from the rendered one is not replaced unless you pass `FORCE=1`. `make install` refuses to run when the podman secret `fakefish_ssh_key` named in the template is missing: create it, or delete that line. With linger enabled
-the units start at boot. For a registry image set `IMAGE=<registry>/<org>/fakefish-...` on the make command line
-and uncomment `AutoUpdate=registry` in the template.
-
-## Releases
-
-`.github/workflows/release.yml` runs when a tag `vX.Y.Z` is pushed: tests, builds the image and pushes it with
-that tag. By default it pushes to `ghcr.io/<owner>` with the workflow's own token and does not touch `latest`.
-Repository variables change that: `REGISTRY`, `RUNNER` (a registry that is not reachable from the internet needs a
-self-hosted runner), `PUSH_LATEST=true`, and the secrets `REGISTRY_USER` / `REGISTRY_PASSWORD`. The workflow has
-not run yet.
+- **Restart:** `power cycle` switches the output off, waits until the device reports it off, pauses, and switches it
+  on again; each step is resent like `power on|off`. If the output never goes off, the restart fails instead of
+  reporting a restart that did not happen.
+- **SSH key:** needed for `MEDIA_MODE=storage` and for screen checks. The Quadlet template names the podman secret
+  `fakefish_ssh_key`; delete that line to run without one (`MEDIA_MODE=http`).
