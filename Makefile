@@ -6,28 +6,30 @@ CORE_IMAGE ?= localhost/fakefish-core:latest
 BUILD_FLAGS ?=
 GO_IMAGE   ?= docker.io/library/golang:1.24
 
-.PHONY: build test test-go test-scripts jetkvmctl
+.PHONY: help build test test-go test-scripts jetkvmctl push
 
-## Build the provider image. Build the core first: `make -C ../fakefish-ipmi core`.
-build:
+help: ## List the targets
+	@grep -hE '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | sort | awk -F'\t' '{printf "  %-14s %s\n", $$1, $$2}'
+
+build: ## Build the provider image. Build the core first: `make -C ../fakefish-ipmi core`.
 	podman build --network host $(BUILD_FLAGS) -f Containerfile --build-arg CORE_IMAGE=$(CORE_IMAGE) --build-arg GO_IMAGE=$(GO_IMAGE) -t $(IMAGE):$(TAG) .
 
-## All tests. None of them needs a device.
-test: test-go test-scripts
+test: test-go test-scripts ## All tests. None of them needs a device.
 
 test-go:
 	go vet ./... && go test ./...
 
-## A local jetkvmctl for use by hand: bin/jetkvmctl (git-ignored).
-jetkvmctl:
+jetkvmctl: ## A local jetkvmctl for use by hand: bin/jetkvmctl (git-ignored).
 	CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o bin/jetkvmctl ./cmd/jetkvmctl
 
-## Script tests with a stand-in for jetkvmctl (no device needed).
-test-scripts:
+test-scripts: ## Script tests with a stand-in for jetkvmctl (no device needed).
 	tests/run.sh
 
-## Push to a registry:  make push REGISTRY=registry.example.com/org   (podman login first)
-push:
+push: ## Push to a registry:  make push REGISTRY=registry.example.com/org   (podman login first)
 	@test -n "$(REGISTRY)" || { echo "set REGISTRY=<registry>/<org>"; exit 1; }
 	podman tag $(IMAGE):$(TAG) $(REGISTRY)/fakefish-jetkvm:$(TAG)
 	podman push $(REGISTRY)/fakefish-jetkvm:$(TAG)
+
+# Persistent: Quadlet user units, one per machine in INSTANCES (render, diff, install, uninstall, status).
+PROVIDER := jetkvm
+include quadlet.mk

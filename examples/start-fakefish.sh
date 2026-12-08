@@ -6,8 +6,8 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 set -a; . "$here/.env"; set +a
 locks="${XDG_RUNTIME_DIR:-/tmp}/fakefish-locks"; mkdir -p "$locks"
 for inst in $INSTANCES; do
-  IFS=: read -r name ip port <<<"$inst"
-  args=(-d --rm --name "$name" --network host -v "$locks:/run/fakefish-locks:z" -e FAKEFISH_LOCK_DIR=/run/fakefish-locks)
+  case "$inst" in *=*) IFS== read -r name ip port <<<"$inst" ;; *) IFS=: read -r name ip port <<<"$inst" ;; esac
+  args=(-d --rm --name "fakefish-$name" --network host -v "$locks:/run/fakefish-locks:z" -e FAKEFISH_LOCK_DIR=/run/fakefish-locks)
   for v in POWER_BACKEND MEDIA_MODE BOOT_ONCE_STRATEGY BOOT_MACRO UNIFI_URL UNIFI_API_KEY UNIFI_SITE PDU; do
     [ -n "${!v:-}" ] && args+=(-e "$v")
   done

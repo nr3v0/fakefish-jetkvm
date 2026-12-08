@@ -26,3 +26,5 @@ __pycache__/
 bin/jetkvmctl
 examples/*.env
 .secrets/
+# rendered Quadlet units
+/out/

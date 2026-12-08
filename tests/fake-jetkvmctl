@@ -9,7 +9,12 @@ case "$1 ${2:-}" in
   "power on")      echo On > "$d/power" ;;
   "power off")     echo Off > "$d/power" ;;
   "power cycle")   echo On > "$d/power" ;;
-  "media state")   if [ -s "$d/mounted" ]; then printf '{"source":"Storage","mode":"CDROM","filename":"%s"}\n' "$(cat "$d/mounted")"; else echo null; fi ;;
+  "media state")   m=$(cat "$d/mounted")
+                   case "$m" in
+                     "")     echo null ;;
+                     http*)  printf '{"source":"HTTP","mode":"CDROM","url":"%s"}\n' "$m" ;;
+                     *)      printf '{"source":"Storage","mode":"CDROM","filename":"%s"}\n' "$m" ;;
+                   esac ;;
   "media list")    cat "$d/files" ;;
   "media unmount") : > "$d/mounted" ;;
   "media mount-file") echo "$3" > "$d/mounted" ;;
