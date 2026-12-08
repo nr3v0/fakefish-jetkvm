@@ -3,7 +3,7 @@
 Semantic versioning: MAJOR for a change an existing deployment has to follow, MINOR for something new, PATCH
 for a fix. The number is in `VERSION`.
 
-## 0.2.0 (not yet released)
+## 0.2.0 (2026-12-08)
 
 ### Added
 - `.github/workflows/test.yml`: the tests run on every pull request and on pushes to `main`.
