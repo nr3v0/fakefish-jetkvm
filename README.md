@@ -3,9 +3,14 @@
 FakeFish (Redfish shim) in front of a JetKVM. Power comes from the JetKVM DC power module by default, or
 from a UniFi PDU outlet. Builds on the shared core from `../fakefish-ipmi` (`make core`).
 
-State on 2026-12-03: the image builds and the tests pass. Against one JetKVM the read paths were run for real
-(power state through the full Redfish stack, virtual media state, storage listing). **Power switching,
-media mounting and key macros have not been run on hardware yet.**
+State: the image builds and the tests pass. Run on hardware (one mini PC behind a JetKVM with the DC module, JetKVM
+system 0.2.8): power on / off / cycle, mounting from storage, the `default` key macro booting a live ISO, eject,
+`MEDIA_MODE=http`, and the screen brightness reading. Not run on hardware: a macro with a screen check, and a boot
+from an HTTP-mounted ISO.
+
+**Do not change media on a running machine you care about.** Mounting the same URL twice in HTTP mode used to
+detach and re-attach the CD; the one time that happened to a running Linux host here, it reset a few seconds later
+(no clean shutdown in its journal; cause not proven). Re-mounting the same URL is now a no-op.
 
 ## Layout
 
@@ -14,7 +19,9 @@ media mounting and key macros have not been run on hardware yet.**
 | `jetkvm_scripts/` | The eight contract scripts, `mediastatus.sh`, `common.sh`, the container entrypoint |
 | `cmd/jetkvmctl` | Command line for the JetKVM on the `jetkvm` package of [go-device-clients](https://github.com/nr3v0/go-device-clients): one 11 MB static binary |
 | `tests/` | Script tests with a stand-in for `jetkvmctl` (`make test`) |
-| `examples/` | Start/stop scripts and a Quadlet template (the template is untried) |
+| `examples/` | Start/stop scripts for throw-away containers |
+| `quadlet/`, `quadlet.mk` | Quadlet template and the `render` / `install` targets |
+| `.github/workflows/` | Build and push on a version tag |
 
 ## jetkvmctl
 
@@ -63,8 +70,8 @@ removed: the shared core, `POWER_BACKEND=pdu` and `jetkvmctl keys Ctrl+Alt+Delet
 |---|---|
 | `--remote-bmc` | JetKVM address |
 | Basic Auth password | JetKVM password (user name ignored) |
-| `MEDIA_MODE` | `storage` (default): the JetKVM downloads the ISO over SSH and mounts the file. `http`: the JetKVM mounts the URL directly, no SSH key (not yet tried). |
-| podman secret `fakefish_ssh_key` or `FAKEFISH_SSH_KEY` | Private key for `root@<jetkvm>`; only for `MEDIA_MODE=storage` |
+| `MEDIA_MODE` | `storage` (default): the JetKVM downloads the ISO over SSH and mounts the file. `http`: the JetKVM mounts the URL directly and reads it while the machine uses the CD, so no SSH key and no copy, but the server must stay reachable from the JetKVM. Checked: mount in 3 s, the host read a 107 MB ISO at 8.4 MB/s. Mounting the URL that is already mounted changes nothing |
+| podman secret `fakefish_ssh_key` or `FAKEFISH_SSH_KEY` | Private key for `root@<jetkvm>`; for `MEDIA_MODE=storage` and for screen checks |
 | `JETKVM_MEDIA_MODE` | `CDROM` (default) or `Disk` |
 | `BOOT_MACRO_TIMEOUT` | Seconds allowed for the key macro, default 120 |
 | `JETKVM_POWER_WAIT_MS` | How long to wait for the DC output to report the new state after a switch request, default 15000 |
@@ -132,6 +139,28 @@ Key tokens are the same on every provider: `Delete`, `KpDelete`, `Enter`, `Esc`,
 `wait:<ms>`. Shipped profiles: `default` (the sequence the multiaz mini PCs used), `f11-first-entry` and
 `example-script` (templates, not tried on any machine).
 
+### Screen checks
+
+A macro on timing alone sends its navigation keys whether or not the menu appeared: into a login prompt, if the
+machine booted its disk instead. With a check the macro looks at the screen between the two halves:
+
+| Variable | Meaning |
+|---|---|
+| `BOOT_MACRO_MENU_CHECK` | Checked after the enter keys. The navigation keys are only sent once it passes; otherwise the macro fails and sends nothing more |
+| `BOOT_MACRO_MENU_TIMEOUT_MS` | How long to wait for it, default 20000 |
+| `BOOT_MACRO_RESULT_CHECK` | Checked after the confirm keys; the macro fails if it does not pass |
+| `BOOT_MACRO_RESULT_TIMEOUT_MS` | How long to wait for it, default 60000 |
+
+A check is `bright:<n>` (mean screen brightness, 0 to 255, at least n), `dark:<n>` (at most n) or `text:<regex>`
+(the text on the screen matches, case ignored). A `.sh` macro can call `wait_for_screen <check> [timeout-ms]`
+itself. Both are off unless set.
+
+On a JetKVM only `bright:` and `dark:` are available (there is no OCR). The provider takes one raw frame from the
+JetKVM's capture device over SSH (needs the SSH key) and averages it; that takes about a second. A text console
+reads about 23; a firmware setup screen is far brighter, but the threshold for your firmware has to be measured
+once: `podman exec <container> env BMC_ENDPOINT=<jetkvm> bash -c '. /opt/fakefish/custom_scripts/common.sh; screen_brightness'`
+while the setup screen is showing. With no video signal the reading fails after 8 seconds.
+
 ## Login failures and media state
 
 - A script exits **3** when the device rejects the caller's user name or password, and FakeFish
@@ -144,3 +173,31 @@ Key tokens are the same on every provider: `Delete`, `KpDelete`, `Enter`, `Esc`,
 - `power cycle` (used by `restart.sh`) switches the output off, waits until the device reports it off,
   pauses, and switches it on again; each step is resent like `power on|off`. If the output never goes
   off, the restart fails instead of reporting a restart that did not happen.
+
+## Persistent service (Quadlet)
+
+The same in every FakeFish provider repository (`quadlet.mk`, `quadlet/`):
+
+```sh
+cp .env.example .env      # INSTANCES="<name>=<JetKVM address>=<port> ..."
+make render               # one unit per machine in out/, from quadlet/*.container.tpl (envsubst)
+make diff                 # compare with the installed units
+make install              # copy to ~/.config/containers/systemd/, restart the user services
+make status
+make uninstall
+```
+
+Each machine gets a rootless user unit `fakefish-<name>.service` that publishes its port, shares a lock folder
+with the other instances on the host, and reads its settings from `~/.config/fakefish/fakefish-<name>.env`
+(created from `quadlet/instance.env.example` on the first install; edit it, then restart the unit). An installed
+unit that differs from the rendered one is not replaced unless you pass `FORCE=1`. `make install` refuses to run when the podman secret `fakefish_ssh_key` named in the template is missing: create it, or delete that line. With linger enabled
+the units start at boot. For a registry image set `IMAGE=<registry>/<org>/fakefish-...` on the make command line
+and uncomment `AutoUpdate=registry` in the template.
+
+## Releases
+
+`.github/workflows/release.yml` runs when a tag `vX.Y.Z` is pushed: tests, builds the image and pushes it with
+that tag. By default it pushes to `ghcr.io/<owner>` with the workflow's own token and does not touch `latest`.
+Repository variables change that: `REGISTRY`, `RUNNER` (a registry that is not reachable from the internet needs a
+self-hosted runner), `PUSH_LATEST=true`, and the secrets `REGISTRY_USER` / `REGISTRY_PASSWORD`. The workflow has
+not run yet.

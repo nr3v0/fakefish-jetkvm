@@ -4,7 +4,8 @@
 #
 # MEDIA_MODE=storage (default): the JetKVM downloads the ISO into its own image storage over
 #   SSH (needs developer mode and an authorised key on the JetKVM), then mounts the file.
-# MEDIA_MODE=http: the JetKVM mounts the URL directly. No SSH key needed. Not yet tried here.
+# MEDIA_MODE=http: the JetKVM mounts the URL directly and reads it while the machine uses the
+#   CD. No SSH key needed; the server must stay reachable from the JetKVM.
 . "$(dirname "$0")/common.sh"
 
 url="${1:?usage: mountcd.sh <iso-url>}"
@@ -18,7 +19,14 @@ case "$url" in *"'"*|*" "*) log_error "image URL contains a quote or a space"; e
 ff_lock "media-$BMC_ENDPOINT" || exit 1
 
 if [ "${MEDIA_MODE:-storage}" = http ]; then
-  jetkvm media unmount 2>/dev/null
+  # Mounting the URL that is already mounted must change nothing: a remount takes the CD away
+  # from a machine that may be running from it.
+  state=$(jetkvm media state) || exit $?
+  if [ "$(jq -r '.url // empty' <<<"$state")" = "$url" ]; then
+    log_info "$url is already mounted"
+    exit 0
+  fi
+  [ -n "$state" ] && [ "$state" != null ] && jetkvm media unmount 2>/dev/null
   jetkvm media mount-url "$url" || exit $?
   log_info "mounted $url over HTTP"
   exit 0
@@ -53,16 +61,13 @@ if [ "$same" = yes ]; then
   fi
   log_info "$name is already on the JetKVM ($have_size bytes)"
 else
-  key="${JETKVM_SSH_KEY:-/opt/fakefish/.ssh/id_rsa_jetkvm}"
-  [ -r "$key" ] || { log_error "no SSH key at $key: provide the fakefish_ssh_key secret, or set MEDIA_MODE=http"; exit 1; }
+  [ -r "$JETKVM_SSH_KEY" ] || { log_error "no SSH key at $JETKVM_SSH_KEY: provide the fakefish_ssh_key secret, or set MEDIA_MODE=http"; exit 1; }
   jetkvm media unmount 2>/dev/null; mounted=""
   [ -n "$have_size" ] && jetkvm media delete "$name" 2>/dev/null
   rm -f "$stamp"
   log_info "downloading $url to the JetKVM as $name"
   dir=/userdata/jetkvm/images
-  ssh -i "$key" -o BatchMode=yes -o ConnectTimeout=10 \
-      -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$FAKEFISH_STATE_DIR/known_hosts" \
-      "root@$BMC_ENDPOINT" "wget -q -O '$dir/$name.part' '$url' && mv '$dir/$name.part' '$dir/$name'" \
+  jetkvm_ssh "wget -q -O '$dir/$name.part' '$url' && mv '$dir/$name.part' '$dir/$name'" \
     || { log_error "download onto the JetKVM failed"; exit 1; }
   [ -n "$want_tag" ] && printf '%s\n' "$want_tag" > "$stamp"
 fi

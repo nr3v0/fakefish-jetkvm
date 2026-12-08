@@ -66,8 +66,31 @@ expect 'grep -q "media delete agent.iso" $work/calls.log && grep -qx ssh $work/c
 : > "$work/calls.log"
 check "MEDIA_ALWAYS_DOWNLOAD=1 downloads anyway"  0 $tagged MEDIA_ALWAYS_DOWNLOAD=1 "$s/mountcd.sh" "http://192.0.2.9/isos/agent.iso"
 expect 'grep -qx ssh $work/calls.log'
+# screen checks: a fake ssh answers the frame grab with a frame of the brightness in $FAKE_DIR/luma
+cat > "$work/bin/ssh" <<'EOF2'
+#!/bin/bash
+echo ssh >> "$FAKE_DIR/calls.log"
+case "$*" in *v4l2-ctl*) python3 -c "import sys; sys.stdout.buffer.write(bytes([int(open('$FAKE_DIR/luma').read()), 128]) * 4000)" ;; esac
+EOF2
+echo 20 > "$work/luma"; echo On > "$work/power"; : > "$work/calls.log"
+chk="$tagged $fast BOOT_ONCE_STRATEGY=macro SCREEN_CHECK_INTERVAL_MS=50"
+check "screen brightness is read from a frame"  0 $tagged bash -c ". '$s/common.sh'; screen_brightness"
+expect '[ "$(cat $work/out)" = 20 ]'
+check "menu check fails on a dark screen"       1 $chk BOOT_MACRO_MENU_CHECK=bright:60 BOOT_MACRO_MENU_TIMEOUT_MS=200 bash -c ". '$s/common.sh'; run_boot_macro"
+expect 'grep -q "keys wait:0 KpDelete" $work/calls.log && ! grep -q "Left" $work/calls.log'
+echo 120 > "$work/luma"; : > "$work/calls.log"
+check "menu check passes on a bright screen"    0 $chk BOOT_MACRO_MENU_CHECK=bright:60 bash -c ". '$s/common.sh'; run_boot_macro"
+expect '[ "$(grep -c "^keys\|keys " $work/calls.log)" = 2 ] && grep -q "Left wait:300 Up" $work/calls.log'
+check "result check fails when the screen stays bright" 1 $chk BOOT_MACRO_RESULT_CHECK=dark:40 BOOT_MACRO_RESULT_TIMEOUT_MS=200 bash -c ". '$s/common.sh'; run_boot_macro"
+check "a text check is refused: no OCR here"    1 $chk BOOT_MACRO_MENU_CHECK=text:Setup bash -c ". '$s/common.sh'; run_boot_macro"
 check "http mode mounts the URL"               0 env MEDIA_MODE=http "$s/mountcd.sh" "http://192.0.2.9/isos/other.iso"
 expect 'grep -q "media mount-url http://192.0.2.9/isos/other.iso" $work/calls.log'
+: > "$work/calls.log"
+check "http mode: the same URL again changes nothing" 0 env MEDIA_MODE=http "$s/mountcd.sh" "http://192.0.2.9/isos/other.iso"
+expect '! grep -q "mount-url\|unmount" $work/calls.log'
+check "http mode: another URL unmounts first"  0 env MEDIA_MODE=http "$s/mountcd.sh" "http://192.0.2.9/isos/third.iso"
+expect 'grep -q "media unmount" $work/calls.log && [ "$(cat $work/mounted)" = http://192.0.2.9/isos/third.iso ]'
+check "http mode: back to the first URL"       0 env MEDIA_MODE=http "$s/mountcd.sh" "http://192.0.2.9/isos/other.iso"
 check "mount rejects a URL with a quote"       1 "$s/mountcd.sh" "http://192.0.2.9/a'b.iso"
 check "mount rejects a non-http URL"           1 "$s/mountcd.sh" "ftp://192.0.2.9/a.iso"
 check "media status prints the mounted URL"    0 "$s/mediastatus.sh";       expect '[ "$(cat $work/out)" = http://192.0.2.9/isos/other.iso ]'
