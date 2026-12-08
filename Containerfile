@@ -1,7 +1,7 @@
 # FakeFish for JetKVM. Builds FROM the shared core (fakefish-ipmi: `make core`) and adds the
 # JetKVM scripts and jetkvmctl, a small static Go client built here from cmd/jetkvmctl.
 ARG CORE_IMAGE=localhost/fakefish-core:latest
-ARG GO_IMAGE=docker.io/library/golang:1.24
+ARG GO_IMAGE=docker.io/library/golang:1.27
 
 # The Go stage runs on the build host's architecture and cross-compiles for the target.
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS build

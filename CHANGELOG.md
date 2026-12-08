@@ -3,6 +3,12 @@
 Semantic versioning: MAJOR for a change an existing deployment has to follow, MINOR for something new, PATCH
 for a fix. The number is in `VERSION`.
 
+## 0.2.2 (2026-12-08)
+
+### Security
+- `jetkvmctl` is built with Go 1.27 and go-device-clients v0.2.1: `golang.org/x/crypto` v0.60.0,
+  `golang.org/x/net` v0.63.0 and `github.com/pion/dtls/v3` v3.1.16 replace versions with known advisories.
+
 ## 0.2.1 (2026-12-08)
 
 ### Added
