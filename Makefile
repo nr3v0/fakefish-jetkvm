@@ -11,7 +11,7 @@ VERSION_LABEL := --label org.opencontainers.image.version=$(VERSION)
 # PLATFORM=linux/arm64 builds for another architecture (needs qemu-user-static on the build host).
 PLATFORM   ?=
 PLATFORM_FLAG := $(if $(PLATFORM),--platform $(PLATFORM))
-GO_IMAGE   ?= docker.io/library/golang:1.24
+GO_IMAGE   ?= docker.io/library/golang:1.27
 
 .PHONY: help build test test-go test-scripts jetkvmctl push version
 
