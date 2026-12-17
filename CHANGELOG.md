@@ -3,6 +3,13 @@
 Semantic versioning: MAJOR for a change an existing deployment has to follow, MINOR for something new, PATCH
 for a fix. The number is in `VERSION`.
 
+## 0.2.4 (2026-12-17)
+
+### Fixed
+- Media and key commands failed over HTTPS with "login returned no session cookie": JetKVM app 0.5.12 names
+  its session cookie `__Secure-authToken` there. go-device-clients v0.2.3 accepts it. Power reads were not
+  affected.
+
 ## 0.2.3 (2026-12-08)
 
 ### Security
